@@ -1,11 +1,12 @@
-import pickle
+import sys
+import os
+
+# Add root directory to sys.path to allow imports from src
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import streamlit as st
 import pandas as pd
-import scipy.sparse
-from sklearn.metrics.pairwise import cosine_similarity
-import numpy as np
-
+from src.recommender_system import load_data, get_keywords_explanation, get_recommendations_from_library
 
 # Config page streamlit
 st.set_page_config(
@@ -13,74 +14,12 @@ st.set_page_config(
     layout="centered"
 )
 
-# Load data hanya sekali dan disimpan di cache
-@st.cache_resource
-def load_data():
-    # Load dataframe game
-    df = pd.read_pickle('model/game_data.pkl')
-    # Load matriks sparse TF-IDF
-    tfidf_matrix = scipy.sparse.load_npz('model/tfidf_matrix.npz')
-    # Load vectorizer
-    with open('model/tfidf_vectorizer.pkl', 'rb') as f:
-        vectorizer = pickle.load(f)
-    return df, tfidf_matrix, vectorizer
-
+# Load data (cached inside the function in src)
 df, tfidf_matrix, tfidf_vectorizer = load_data()
 
 # Session state untuk menyimpan library user
 if 'library' not in st.session_state:
     st.session_state.library = []
-
-# Fungsi untuk mendapatkan tag teratas sebagai penjelasan (xAI)
-def get_keywords_explanation(game_idx, tfidf_matrix, vectorizer):
-    # Ambil fitur/kata dari vectorizer
-    feature_names = vectorizer.get_feature_names_out()
-    # Ambil baris vektor untuk game tersebut
-    row = tfidf_matrix[game_idx].toarray().flatten()
-    # Ambil 3 indeks dengan nilai tertinggi
-    top_indices =  row.argsort()[-3:][::-1]
-    top_tags = [feature_names[i] for i in top_indices]
-    return top_tags
-
-# Fungsi rekomendasi berdasarkan library user
-def get_recommendations_from_library(library_names):
-    if not library_names:
-        return None
-
-    # Ambil indeks game di library
-    library_indices = df[df['name'].isin(library_names)].index.tolist()
-
-    # Ambil vektor TF-IDF (Sparse)
-    library_vectors = tfidf_matrix[library_indices]
-
-    # Hitung profil user dengan rata-rata vektor TF-IDF
-    # Kita tambahkan np.asarray() untuk mengubah np.matrix menjadi np.ndarray
-    user_profile_vector = np.asarray(library_vectors.mean(axis=0))
-
-    # Hitung cosine similarity antara profil user dan semua game
-    sim_scores = cosine_similarity(user_profile_vector, tfidf_matrix).flatten()
-
-    # Sorting dan filtering rekomendasi
-    # Ambil indeks dengan skor tertinggi
-    related_indices = sim_scores.argsort()[::-1]
-
-    # Filter agar game yang sudah ada di library tidak muncul lagi
-    recommendations = []
-    for i in related_indices:
-        game_row = df.iloc[i]
-        if game_row['name'] not in library_names:
-            recommendations.append({
-                'name': game_row['name'],
-                'appid': game_row['appid'], # Dibutuhkan untuk gambar
-                'header_image': game_row['header_image'],
-                'original_index': i,         # Dibutuhkan untuk XAI
-                'score': sim_scores[i],
-                'genres': game_row['genres']
-            })
-        if len(recommendations) >= 9: # Tampilkan 9 game (3 baris x 3 kolom)
-            break
-    return recommendations
-
 
 # User Interface
 st.title("Steam Recommender Demo")
@@ -130,7 +69,7 @@ st.write("Berdasarkan game yang ada di library-mu, berikut adalah rekomendasi ga
 
 if st.session_state.library:
     with st.spinner("Menganalisis library-mu..."): #type: ignore
-        recs = get_recommendations_from_library(st.session_state.library)
+        recs = get_recommendations_from_library(st.session_state.library, df, tfidf_matrix)
 
         if recs:
             for i in range(0, len(recs), 3):
@@ -160,6 +99,7 @@ if st.session_state.library:
                                 st.markdown(tag_html, unsafe_allow_html=True)
 
                                 # 4. Tombol atau Info Tambahan
-                                st.markdown(f"*Match Score: {game['score']:.2f}*")
+                                st.markdown(f"**Score: {game['score']:.2f}**")
+                                st.caption(f"*Sim: {game['sim_score']:.2f} | Pop: {game['pop_score']:.2f}*")
 else:
     st.info("Belum ada game yang ditamnbahkan. Tambahkan beberapa game ke library-mu untuk mendapatkan rekomendasi!")
