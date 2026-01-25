@@ -2,3 +2,6 @@
 steam_description_data.csv
 steam_media_data.csv
 .idea/
+.agent
+*-rules.md
+__pycache__
